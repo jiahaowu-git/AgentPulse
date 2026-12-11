@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: data:; style-src 'self' 'unsafe-inline';" />
+    <title>AgentPulse</title>
+    <link rel="stylesheet" href="./widget.css" />
+  </head>
+  <body data-mode="full">
+    <div class="shell" id="shell">
+      <header class="w-head" id="drag-handle">
+        <span class="w-pulse" id="pulse"></span>
+        <span class="w-title">AgentPulse</span>
+        <span class="w-spacer"></span>
+        <button class="w-btn" id="btn-compact" title="切换尺寸：普通 → 迷你">◱</button>
+        <button class="w-btn" id="btn-open" title="打开主窗口">⤢</button>
+        <button class="w-btn w-btn-danger" id="btn-hide" title="隐藏悬浮窗">✕</button>
+      </header>
+
+      <!-- 鼠标穿透提示：穿透态下点击无响应，给个视觉交代 -->
+      <div class="w-lock" id="w-lock" hidden title="鼠标穿透已开启，可从托盘菜单关闭">
+        <span>穿透中</span>
+      </div>
+
+      <div class="w-body" id="w-body">
+        <div class="w-stats">
+          <div class="w-stat">
+            <b id="s-running">0</b>
+            <span>运行中</span>
+          </div>
+          <div class="w-stat">
+            <b id="s-activities">0</b>
+            <span>活动</span>
+          </div>
+          <div class="w-stat">
+            <b id="s-rate">0</b>
+            <span>token/分</span>
+          </div>
+        </div>
+
+        <div class="w-mid">
+          <div class="w-ring-wrap">
+            <svg class="w-ring" viewBox="0 0 120 120" aria-hidden="true">
+              <circle class="w-ring-bg" cx="60" cy="60" r="50" />
+              <circle class="w-ring-fg" id="ring-fg" cx="60" cy="60" r="50" />
+            </svg>
+            <div class="w-ring-center">
+              <b id="r-running">0</b>
+              <span>在跑</span>
+            </div>
+          </div>
+          <ul class="w-tools" id="w-tools"></ul>
+        </div>
+
+        <footer class="w-foot">
+          <span id="f-tokens">—</span>
+          <span id="f-cache">—</span>
+          <span id="f-cost">—</span>
+        </footer>
+
+        <div class="w-sys" id="w-sys">
+          <span class="w-sys-item">
+            <i class="w-sys-dot" style="--sys-tone: #fbbf24"></i>CPU <b id="w-cpu">—</b>
+          </span>
+          <span class="w-sys-item">
+            <i class="w-sys-dot" style="--sys-tone: #a78bfa"></i>内存 <b id="w-mem">—</b>
+          </span>
+          <span class="w-sys-item">
+            <i class="w-sys-dot" style="--sys-tone: #34d399"></i>网络 <b id="w-net">—</b>
+          </span>
+        </div>
+      </div>
+
+      <!-- 迷你模式：两行胶囊 -->
+      <div class="w-mini" id="mini-view">
+        <div class="w-mini-row w-mini-row1" id="mini-drag" title="拖动移动">
+          <span class="w-pulse w-pulse-mini" id="pulse-mini"></span>
+          <b class="w-mini-num" id="m-running">0</b>
+          <span class="w-mini-sep"></span>
+          <b class="w-mini-num w-mini-rate" id="m-rate">0</b>
+          <span class="w-mini-unit">t/m</span>
+          <div class="w-mini-logos" id="m-logos"></div>
+        </div>
+        <div class="w-mini-row w-mini-row2">
+          <span class="w-mini-sys-item" title="CPU 占用">
+            <i class="w-sys-dot" style="--sys-tone: #fbbf24"></i><b id="m-cpu">—</b>
+          </span>
+          <span class="w-mini-sys-item" title="内存占用">
+            <i class="w-sys-dot" style="--sys-tone: #a78bfa"></i><b id="m-mem">—</b>
+          </span>
+          <span class="w-mini-sys-item" title="网络下行">
+            <i class="w-sys-dot" style="--sys-tone: #34d399"></i><b id="m-net">—</b>
+          </span>
+          <div class="w-mini-actions">
+            <button class="w-btn" id="btn-expand-mini" title="展开普通模式">◱</button>
+            <button class="w-btn" id="btn-open-mini" title="打开主窗口">⤢</button>
+            <button class="w-btn w-btn-danger" id="btn-hide-mini" title="隐藏悬浮窗">✕</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script src="./widget.js"></script>
+  </body>
+</html>

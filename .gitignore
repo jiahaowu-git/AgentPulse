@@ -1,0 +1,28 @@
+# 依赖与构建产物
+node_modules/
+desktop/dist/
+desktop/out/
+
+# 运行时产物
+*.log
+*.log.err
+.npm/
+
+# 本机状态（不应进版本库）
+widget-state.json
+process-snapshot.json
+usage-archive.json
+pricing.json
+
+# 编辑器与系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 临时文件
+*.tmp
+*.bak
+*.swp
+*~

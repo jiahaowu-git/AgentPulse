@@ -1,0 +1,7 @@
+{
+  "name": "agentpulse-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AgentPulse 本地服务（打包后独立复制到 resources/server/，需自带 ESM 声明）"
+}

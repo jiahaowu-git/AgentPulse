@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>AgentPulse</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230a0c10'/><circle cx='11' cy='16' r='5' fill='%2310b981'/><circle cx='21' cy='16' r='5' fill='%233b82f6' fill-opacity='.85'/></svg>" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="bg-grid" aria-hidden="true"></div>
+
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+          <div class="brand-text">
+            <h1>AgentPulse</h1>
+            <p>本机所有 AI 编程 / 助理工具的运行状态</p>
+          </div>
+        </div>
+
+        <div class="topbar-right">
+          <div class="view-switch" id="view-switch" role="tablist" aria-label="视图切换">
+            <button class="view-tab is-active" data-view="live" role="tab" aria-selected="true">
+              <span class="view-tab-dot"></span>实时
+            </button>
+            <button class="view-tab" data-view="usage" role="tab" aria-selected="false">
+              <span class="view-tab-dot"></span>用量
+            </button>
+          </div>
+          <label class="switch" title="有工具开始运行时自动跳转到该活动">
+            <input type="checkbox" id="auto-follow" checked />
+            <span class="switch-track"><span class="switch-thumb"></span></span>
+            <span class="switch-label">自动跟随</span>
+          </label>
+          <div class="conn" id="conn" data-state="connecting">
+            <span class="conn-dot"></span>
+            <span class="conn-text">连接中</span>
+          </div>
+          <div class="clock" id="clock">--:--:--</div>
+        </div>
+      </header>
+
+      <section class="stats" id="stats" data-live-only>
+        <article class="stat" data-key="activeTools" data-tone="running">
+          <span class="stat-label">活跃工具<i class="stat-dot"></i></span>
+          <strong class="stat-value" id="stat-active">—</strong>
+          <span class="stat-hint" id="stat-active-hint">扫描中</span>
+        </article>
+        <article class="stat" data-key="runningSessions" data-tone="running">
+          <span class="stat-label">运行中会话<i class="stat-dot"></i></span>
+          <strong class="stat-value" id="stat-sessions">—</strong>
+          <span class="stat-hint" id="stat-sessions-hint">—</span>
+        </article>
+        <article class="stat" data-key="runningProcesses" data-tone="idle">
+          <span class="stat-label">运行中进程<i class="stat-dot"></i></span>
+          <strong class="stat-value" id="stat-processes">—</strong>
+          <span class="stat-hint" id="stat-processes-hint">—</span>
+        </article>
+        <article class="stat" data-key="totalSessions" data-tone="stale">
+          <span class="stat-label">历史会话<i class="stat-dot"></i></span>
+          <strong class="stat-value" id="stat-total">—</strong>
+          <span class="stat-hint" id="stat-total-hint">—</span>
+        </article>
+        <article class="stat stat-spark-card" data-key="memoryMb" data-tone="violet">
+          <span class="stat-label">占用内存<i class="stat-dot"></i></span>
+          <strong class="stat-value" id="stat-memory">—</strong>
+          <span class="stat-hint" id="stat-memory-hint">—</span>
+          <span class="stat-spark" data-spark="memoryMb"></span>
+        </article>
+      </section>
+
+      <section class="ribbon" id="ribbon" data-live-only>
+        <span class="ribbon-title">状态分布</span>
+        <div class="ribbon-bar" id="ribbon-bar"></div>
+        <div class="ribbon-legend" id="ribbon-legend"></div>
+        <span class="ribbon-hint" id="ribbon-hint">点击色块可筛选</span>
+      </section>
+
+      <section class="tool-section" id="tool-strip" data-live-only aria-label="AI 工具">
+        <header class="tool-section-head">
+          <span class="section-title">监控工具</span>
+          <span class="section-hint">点击卡片快速筛选</span>
+        </header>
+        <div class="tool-grid" id="tool-grid"></div>
+      </section>
+
+      <main class="layout" id="view-live">
+        <section class="panel panel-list">
+          <div class="panel-head">
+            <h2>活动流<span class="panel-count" id="panel-count">0</span></h2>
+            <div class="filters">
+              <div class="chips" id="chips">
+                <button class="chip is-active" data-filter="all">全部</button>
+                <button class="chip" data-filter="running">运行中</button>
+                <button class="chip" data-filter="session">会话</button>
+                <button class="chip" data-filter="process">进程</button>
+              </div>
+              <input type="search" id="search" placeholder="搜索会话 / 工具 / 路径" autocomplete="off" />
+            </div>
+          </div>
+          <div class="activity-list" id="activity-list"></div>
+          <div class="panel-foot">
+            <span id="activity-count">0 条</span>
+            <span class="foot-note" id="last-refresh">—</span>
+          </div>
+        </section>
+
+        <aside class="panel panel-detail" id="detail-panel" aria-hidden="true">
+          <div class="detail-empty" id="detail-empty">
+            <div class="detail-empty-radar" aria-hidden="true"><i></i><i></i><i></i></div>
+            <p>选择任意一条活动<br />查看实时状态与消息流</p>
+          </div>
+
+          <div class="detail" id="detail" hidden>
+            <div class="detail-head">
+              <div class="detail-title-row">
+                <span class="tool-badge" id="detail-tool">—</span>
+                <span class="status-pill" id="detail-status"><i></i><span>—</span></span>
+              </div>
+              <h3 id="detail-title">—</h3>
+              <button class="icon-btn" id="detail-close" title="关闭详情">✕</button>
+            </div>
+
+            <dl class="detail-meta" id="detail-meta"></dl>
+
+            <div class="detail-actions" id="detail-actions"></div>
+
+            <div class="detail-section detail-section-grow">
+              <div class="section-head">
+                <h4>消息流</h4>
+                <label class="switch switch-sm" title="自动滚动到最新消息">
+                  <input type="checkbox" id="auto-scroll" checked />
+                  <span class="switch-track"><span class="switch-thumb"></span></span>
+                  <span class="switch-label">自动滚动</span>
+                </label>
+              </div>
+              <div class="message-stream" id="message-stream"></div>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      <section class="view-usage" id="view-usage" hidden></section>
+
+      <footer class="sysbar" id="sysbar">
+        <div class="sys-item" style="--sys-tone: #f59e0b">
+          <span class="sys-dot"></span>
+          <span class="sys-label">CPU</span>
+          <strong class="sys-value" id="sys-cpu">—</strong>
+          <span class="sys-track"><i id="sys-cpu-bar"></i></span>
+          <span class="sys-sub" id="sys-cpu-sub">—</span>
+        </div>
+        <div class="sys-item" style="--sys-tone: #8b5cf6">
+          <span class="sys-dot"></span>
+          <span class="sys-label">内存</span>
+          <strong class="sys-value" id="sys-memory">—</strong>
+          <span class="sys-track"><i id="sys-memory-bar"></i></span>
+          <span class="sys-sub" id="sys-memory-sub">—</span>
+        </div>
+        <div class="sys-item" style="--sys-tone: #10b981">
+          <span class="sys-dot"></span>
+          <span class="sys-label">网络</span>
+          <strong class="sys-value" id="sys-network">—</strong>
+          <span class="sys-track"><i id="sys-network-bar"></i></span>
+          <span class="sys-sub" id="sys-network-sub">—</span>
+        </div>
+        <span class="sys-spacer"></span>
+        <span class="sys-meta" id="sys-meta">本机实时占用</span>
+      </footer>
+    </div>
+
+    <div class="scrim" id="scrim" hidden></div>
+    <div class="toast-stack" id="toast-stack"></div>
+    <script src="./app.js" type="module"></script>
+  </body>
+</html>

@@ -1,0 +1,33 @@
+{
+  "name": "agentpulse",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "description": "实时监控本机所有 AI 编程 / 助理工具的运行状态与 token 用量",
+  "keywords": [
+    "ai",
+    "agent",
+    "dashboard",
+    "monitor",
+    "claude-code",
+    "codex",
+    "cursor",
+    "token-usage",
+    "electron"
+  ],
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning server/server.js",
+    "dev": "node --disable-warning=ExperimentalWarning --watch server/server.js",
+    "desktop": "npm --prefix desktop run start",
+    "desktop:widget": "npm --prefix desktop run start:widget",
+    "desktop:install": "npm --prefix desktop install",
+    "icon": "node make-icon.js",
+    "test": "node --test \"tests/**/*.test.js\"",
+    "pack": "npm --prefix desktop run pack",
+    "dist": "npm --prefix desktop run dist"
+  }
+}

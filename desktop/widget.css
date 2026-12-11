@@ -1,0 +1,518 @@
+/* ============================================================
+   AgentPulse · 置顶悬浮窗
+   ============================================================ */
+
+:root {
+  --st-running: #10b981;
+  --st-active: #f59e0b;
+  --st-idle: #3b82f6;
+  --st-stale: #64748b;
+  --st-unknown: #64748b;
+  --text: #f0f3f7;
+  --text-dim: #949ead;
+  --text-faint: #636d7e;
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  background: transparent;
+  overflow: hidden;
+  user-select: none;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+
+.shell {
+  position: relative;
+  height: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  background:
+    linear-gradient(158deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.012)),
+    rgba(10, 12, 16, 0.92);
+  backdrop-filter: blur(22px) saturate(1.3);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+body[data-mode='mini'] .w-body,
+body[data-mode='mini'] .w-head {
+  display: none;
+}
+
+body[data-mode='mini'] .w-mini {
+  display: flex;
+}
+
+body[data-mode='mini'] .shell {
+  border-radius: 14px;
+}
+
+/* 鼠标穿透提示徽标 */
+.w-lock {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  z-index: 5;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fbbf24;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  pointer-events: none;
+}
+
+body[data-mode='mini'] .w-lock {
+  top: 3px;
+  right: 4px;
+  padding: 1px 5px;
+  font-size: 8px;
+}
+
+/*
+ * 拖动由 JS 的 pointer 事件驱动（见 widget.js），不用 -webkit-app-region: drag。
+ *
+ * 原因：CSS drag 在透明窗口上表现不稳——拖动区域会吞掉指针事件，
+ * 导致「有时拖得动、有时拖不动」；而且它无法感知鼠标移出窗口后的移动。
+ * JS 拖动配合 setPointerCapture 可以稳定跟手，位置也由主进程按光标绝对坐标算，
+ * 丢帧也不会累积误差。
+ */
+.w-head,
+.w-body,
+.w-mini-row1 {
+  -webkit-app-region: no-drag;
+}
+
+.w-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 9px 7px 13px;
+  -webkit-app-region: no-drag;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), transparent);
+}
+
+.w-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--st-stale);
+  box-shadow: 0 0 8px currentColor;
+  color: var(--st-stale);
+  flex: 0 0 auto;
+  transition: background 0.3s, color 0.3s;
+}
+
+.w-pulse.is-running {
+  background: var(--st-running);
+  color: var(--st-running);
+  animation: pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.45); opacity: 0.55; }
+}
+
+.w-title {
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.2px;
+}
+
+.w-spacer {
+  flex: 1 1 auto;
+}
+
+.w-btn {
+  -webkit-app-region: no-drag;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--text-faint);
+  background: transparent;
+  font-size: 11px;
+  line-height: 1;
+  transition: color 0.16s, background 0.16s;
+}
+
+.w-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.w-btn-danger:hover {
+  color: #fb7185;
+  background: rgba(251, 113, 133, 0.14);
+}
+
+.w-body {
+  padding: 12px 14px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  -webkit-app-region: no-drag;
+}
+
+/*
+ * 拖动时关掉 backdrop-filter 与 box-shadow。
+ * 背景模糊每帧都要重新采样并合成，透明窗口上尤其昂贵，
+ * 这是"拖起来不流畅"的主因；关掉后拖动是跟手的。
+ */
+body.is-dragging .shell {
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+body.is-dragging .w-ring-fg,
+body.is-dragging .w-pulse {
+  filter: none;
+}
+
+.w-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.w-stat {
+  text-align: center;
+  padding: 7px 4px 6px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.w-stat b {
+  display: block;
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.4px;
+  line-height: 1.2;
+}
+
+.w-stat span {
+  display: block;
+  font-size: 9.5px;
+  color: var(--text-faint);
+  margin-top: 1px;
+}
+
+.w-mid {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr);
+  align-items: center;
+  gap: 11px;
+}
+
+.w-ring-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 74px;
+}
+
+.w-ring {
+  width: 74px;
+  height: 74px;
+  transform: rotate(-90deg);
+}
+
+.w-ring-bg,
+.w-ring-fg {
+  fill: none;
+  stroke-width: 9;
+  stroke-linecap: round;
+}
+
+.w-ring-bg {
+  stroke: rgba(255, 255, 255, 0.07);
+}
+
+.w-ring-fg {
+  stroke: var(--st-running);
+  stroke-dasharray: 314;
+  stroke-dashoffset: 314;
+  transition: stroke-dashoffset 0.7s cubic-bezier(0.22, 1, 0.36, 1), stroke 0.4s;
+  filter: drop-shadow(0 0 5px rgba(52, 211, 153, 0.55));
+}
+
+.w-ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.w-ring-center b {
+  font-size: 20px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.6px;
+  line-height: 1;
+}
+
+.w-ring-center span {
+  font-size: 9px;
+  color: var(--text-faint);
+  margin-top: 2px;
+}
+
+.w-tools {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.w-tools li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 7px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.032);
+  border-left: 2px solid var(--row-color, var(--st-stale));
+}
+.w-tools img,
+.w-tools .w-logo-text {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+}
+
+.w-tools img {
+  background: #fff;
+  padding: 1px;
+  object-fit: contain;
+}
+
+.w-tools .w-logo-text {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 9px;
+  font-weight: 800;
+  color: #fff;
+  background: var(--row-color, #64748b);
+}
+
+.w-tools .w-name {
+  flex: 1 1 auto;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.w-tools .w-state {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--row-color, var(--text-faint));
+  flex: 0 0 auto;
+}
+
+.w-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 9.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 底部系统状态行：CPU / 内存 / 网络 */
+.w-sys {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  font-size: 9.5px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.w-sys-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.w-sys-item b {
+  color: var(--text-dim);
+  font-weight: 650;
+}
+
+.w-sys-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--sys-tone, #5b8cff);
+  box-shadow: 0 0 6px var(--sys-tone, #5b8cff);
+}
+
+/* ------------------------------ 迷你模式 ------------------------------ */
+
+.w-mini {
+  display: none;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 7px 10px 7px;
+}
+
+.w-mini-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.w-mini-row1 {
+  -webkit-app-region: no-drag;
+  cursor: grab;
+}
+
+.w-mini-row2 {
+  gap: 9px;
+  font-size: 9px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+.w-pulse-mini {
+  width: 6px;
+  height: 6px;
+}
+
+.w-mini-num {
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.4px;
+  line-height: 1;
+  flex: 0 0 auto;
+}
+
+.w-mini-num.w-mini-rate {
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.w-mini-unit {
+  font-size: 8.5px;
+  color: var(--text-faint);
+  flex: 0 0 auto;
+  margin-left: -3px;
+}
+
+.w-mini-sep {
+  width: 1px;
+  height: 11px;
+  background: rgba(255, 255, 255, 0.14);
+  margin: 0 2px;
+  flex: 0 0 auto;
+}
+
+.w-mini-logos {
+  display: flex;
+  align-items: center;
+  margin-left: auto;
+  padding-left: 4px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.w-mini-logos img,
+.w-mini-logos .w-logo-text {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  background: #fff;
+  padding: 1px;
+  object-fit: contain;
+  box-shadow: 0 0 0 1.5px #0c0f14;
+}
+
+.w-mini-logos img + img,
+.w-mini-logos img + .w-logo-text,
+.w-mini-logos .w-logo-text + img,
+.w-mini-logos .w-logo-text + .w-logo-text {
+  margin-left: -5px;
+}
+
+.w-mini-logos .w-logo-text {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 8px;
+  font-weight: 800;
+  color: #fff;
+  padding: 0;
+  background: var(--row-color, #64748b);
+}
+
+.w-mini-logos .w-mini-more {
+  font-size: 8.5px;
+  color: var(--text-faint);
+  margin-left: 3px;
+  white-space: nowrap;
+}
+
+.w-mini-sys-item {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.w-mini-sys-item b {
+  color: var(--text-dim);
+  font-weight: 650;
+}
+
+.w-mini-actions {
+  display: flex;
+  gap: 0;
+  margin-left: auto;
+  flex: 0 0 auto;
+  opacity: 0.6;
+  transition: opacity 0.15s;
+  -webkit-app-region: no-drag;
+}
+
+.w-mini:hover .w-mini-actions {
+  opacity: 1;
+}
