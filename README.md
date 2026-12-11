@@ -553,7 +553,7 @@ npm test
 | 项目 | 借鉴点 |
 | --- | --- |
 | [ccusage](https://github.com/ryoppippi/ccusage) | token 分项口径（input / output / cache read / cache write） |
-| [codeburn](https://github.com/) | 成本的**来源标签**（有价可算 / 无价不计）、上下文占用拆解 |
-| [tokscale](https://github.com/) | GitHub 式按周热力图 |
-| [token-monitor](https://github.com/) | 边缘悬浮窗（dock widget）、厂商 Logo |
-| [AgentLimits](https://github.com/) | 消耗速率（pace）指示 |
+| [codeburn](https://github.com/getagentseal/codeburn) | 成本的**来源标签**（有价可算 / 无价不计）、上下文占用拆解 |
+| [tokscale](https://github.com/junhoyeo/tokscale) | GitHub 式按周热力图、跨 agent 用量汇总 |
+| token-monitor | 边缘悬浮窗（dock widget）、厂商 Logo |
+| AgentLimits | 消耗速率（pace）指示 |

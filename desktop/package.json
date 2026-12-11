@@ -1,6 +1,6 @@
 {
   "name": "agentpulse-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "AgentPulse · 桌面外壳（主窗口 + 置顶悬浮窗 + 系统托盘）",
   "main": "main.js",
