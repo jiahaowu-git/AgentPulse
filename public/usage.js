@@ -2,7 +2,7 @@
  * 用量视图：Token / 成本 / 缓存命中 / 延迟 / 上下文占用 / 活动热力图。
  *
  * 独立模块，主视图切到"用量"时挂载，切回"实时"时卸载。
- * 图表全部用 canvas 手绘，与看板整体风格保持一致。
+ * 图表全部用 canvas 手绘，弧线是真实的 arc() 路径，不靠 stroke-dasharray 伪装。
  */
 import { logoHtml } from './logos.js';
 
@@ -49,14 +49,6 @@ function escapeText(value) {
   });
 }
 
-function alpha(hex, a) {
-  const value = String(hex).replace('#', '');
-  const full = value.length === 3 ? value.split('').map((c) => c + c).join('') : value;
-  const num = parseInt(full, 16);
-  if (!Number.isFinite(num)) return `rgba(91, 140, 255, ${a})`;
-  return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${a})`;
-}
-
 /* ------------------------------ 画布工具 ------------------------------ */
 
 function setupCanvas(canvas) {
@@ -73,7 +65,12 @@ function setupCanvas(canvas) {
   return { ctx, width, height };
 }
 
-/** 环形图（Token 构成）。 */
+/**
+ * 环形图（Token 构成）。
+ *
+ * 每段是真实的 arc() 路径，内孔天然透明——不用再盖一个深色圆。
+ * 纯色填充，无渐变、无描边分隔。
+ */
 function drawDonut(canvas, slices) {
   const box = setupCanvas(canvas);
   if (!box) return;
@@ -81,15 +78,16 @@ function drawDonut(canvas, slices) {
   const total = slices.reduce((sum, slice) => sum + slice.value, 0);
   const cx = width / 2;
   const cy = height / 2;
-  const radius = Math.min(width, height) / 2 - 8;
-  const inner = radius * 0.62;
+  const radius = Math.min(width, height) / 2 - 4;
+  const inner = radius * 0.64;
 
   if (total <= 0) {
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
-    ctx.lineWidth = radius - inner;
-    ctx.stroke();
+    ctx.arc(cx, cy, inner, Math.PI * 2, 0, true);
+    ctx.closePath();
+    ctx.fillStyle = '#1f1f1f';
+    ctx.fill();
     return;
   }
 
@@ -101,53 +99,38 @@ function drawDonut(canvas, slices) {
     ctx.arc(cx, cy, radius, angle, angle + span);
     ctx.arc(cx, cy, inner, angle + span, angle, true);
     ctx.closePath();
-    const grad = ctx.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
-    grad.addColorStop(0, slice.color);
-    grad.addColorStop(1, alpha(slice.color, 0.55));
-    ctx.fillStyle = grad;
+    ctx.fillStyle = slice.color;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(8,11,18,0.9)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
     angle += span;
   }
-
-  ctx.beginPath();
-  ctx.arc(cx, cy, inner - 1, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(7,9,16,0.72)';
-  ctx.fill();
 }
 
-/** 柱状图（每日趋势）。 */
-function drawBars(canvas, bars, color = '#5b8cff') {
+/**
+ * 柱状图（每日趋势）。
+ *
+ * 只有一条 1px 基线，没有网格与坐标标签；今日柱提亮。
+ */
+function drawBars(canvas, bars) {
   const box = setupCanvas(canvas);
   if (!box) return;
   const { ctx, width, height } = box;
   if (!bars.length) return;
   const max = Math.max(...bars.map((bar) => bar.value), 1);
-  const gap = 3;
+  const gap = 10;
   const slot = width / bars.length;
   const barWidth = Math.max(2, slot - gap);
-  const base = height - 16;
+  const base = height - 1;
 
-  ctx.font = '10px ui-monospace, monospace';
-  ctx.textAlign = 'center';
+  ctx.fillStyle = '#1f1f1f';
+  ctx.fillRect(0, base, width, 1);
 
   bars.forEach((bar, index) => {
     const h = Math.max(2, (bar.value / max) * (base - 6));
     const x = index * slot + (slot - barWidth) / 2;
     const y = base - h;
-    const grad = ctx.createLinearGradient(0, y, 0, base);
-    grad.addColorStop(0, alpha(color, 0.95));
-    grad.addColorStop(1, alpha(color, 0.22));
-    ctx.fillStyle = grad;
-    roundRect(ctx, x, y, barWidth, h, Math.min(3, barWidth / 2));
+    ctx.fillStyle = index === bars.length - 1 ? '#60a5fa' : '#3b82f6';
+    roundRect(ctx, x, y, barWidth, h, Math.min(2, barWidth / 2));
     ctx.fill();
-
-    if (index % Math.ceil(bars.length / 8) === 0 || index === bars.length - 1) {
-      ctx.fillStyle = 'rgba(152,161,184,0.75)';
-      ctx.fillText(bar.label, x + barWidth / 2, height - 3);
-    }
   });
 }
 
@@ -167,12 +150,21 @@ function roundRect(ctx, x, y, w, h, r) {
 /** 热力图显示的周数（一年）。与 server/collectors/usage.js 的截取窗口一致。 */
 const HEAT_WEEKS = 52;
 
+/** Token 构成：颜色取设计稿的图表序列色。 */
 const TOKEN_SLICES = [
-  { key: 'cacheRead', label: '缓存读取', color: '#a78bfa' },
-  { key: 'input', label: '输入', color: '#5b8cff' },
-  { key: 'output', label: '输出', color: '#34d399' },
-  { key: 'cacheWrite', label: '缓存写入', color: '#fbbf24' },
-  { key: 'reasoning', label: '推理', color: '#fb7185' },
+  { key: 'cacheRead', label: '缓存读取', color: '#7c3aed' },
+  { key: 'input', label: '输入', color: '#3b82f6' },
+  { key: 'output', label: '输出', color: '#10b981' },
+  { key: 'cacheWrite', label: '缓存写入', color: '#f59e0b' },
+  { key: 'reasoning', label: '推理', color: '#f43f5e' },
+];
+
+/** 明细表里的 Token 构成堆叠条：输入 / 输出 / 缓存读 / 缓存写。 */
+const COMPOSITION_PARTS = [
+  { key: 'input', label: '输入', color: '#3b82f6' },
+  { key: 'output', label: '输出', color: '#10b981' },
+  { key: 'cacheRead', label: '缓存读', color: '#7c3aed' },
+  { key: 'cacheWrite', label: '缓存写', color: '#f59e0b' },
 ];
 
 export function createUsageView(root) {
@@ -182,18 +174,24 @@ export function createUsageView(root) {
       <div class="usage-grid">
         <article class="usage-card usage-span-5">
           <header class="usage-card-head">
-            <h3>Token 构成</h3>
+            <h3>模型占比</h3>
             <span class="usage-card-sub" id="usage-total-hint">—</span>
           </header>
           <div class="usage-donut-wrap">
-            <canvas class="usage-donut" id="usage-donut"></canvas>
+            <div class="usage-donut-box">
+              <canvas class="usage-donut" id="usage-donut"></canvas>
+              <div class="usage-donut-center">
+                <b id="usage-donut-value">—</b>
+                <span>总 token</span>
+              </div>
+            </div>
             <ul class="usage-legend" id="usage-legend"></ul>
           </div>
         </article>
 
         <article class="usage-card usage-span-7">
           <header class="usage-card-head">
-            <h3>每日 Token 趋势</h3>
+            <h3>每日趋势</h3>
             <span class="usage-card-sub" id="usage-trend-hint">—</span>
           </header>
           <canvas class="usage-bars" id="usage-bars"></canvas>
@@ -201,10 +199,10 @@ export function createUsageView(root) {
 
         <article class="usage-card usage-span-12">
           <header class="usage-card-head">
-            <h3>活动热力图</h3>
+            <h3>活跃热力图</h3>
             <div class="usage-card-tools">
-              <span class="usage-card-sub">近 52 周 · 颜色越亮用量越大</span>
-              <span class="usage-chip usage-chip-archive" id="usage-archive-chip" hidden></span>
+              <span class="usage-card-sub">近 52 周 · 颜色越亮用量越大 · 点格子看当天明细</span>
+              <span class="usage-chip-archive" id="usage-archive-chip" hidden></span>
             </div>
           </header>
           <div class="usage-heatmap" id="usage-heatmap"></div>
@@ -312,50 +310,82 @@ export function createUsageView(root) {
 
   /** 明细表的当前维度：tool（AI Agent）/ model（模型）。 */
   let detailDim = 'tool';
+  /** 热力图当前选中的日期（YYYY-MM-DD）；null 表示没选中，右侧显示聚合统计。 */
+  let selectedDay = null;
   /** 最近一次数据，切换维度时直接重绘，不必等下一轮轮询。 */
   let lastUsage = null;
   let lastTools = [];
 
+  /**
+   * 周环比：近 7 天对比前 7 天。
+   * 数据不足 14 天时返回 null——宁可不显示，也不编一个假的趋势。
+   */
+  function weekDelta(byDay) {
+    const days = byDay || [];
+    if (days.length < 14) return null;
+    const recent = days.slice(-7).reduce((sum, day) => sum + (day.total || 0), 0);
+    const before = days.slice(-14, -7).reduce((sum, day) => sum + (day.total || 0), 0);
+    if (!before) return null;
+    return (recent - before) / before;
+  }
+
+  function formatDelta(ratio) {
+    if (ratio === null) return '';
+    const pct = Math.round(Math.abs(ratio) * 100);
+    if (!pct) return '持平 较上周';
+    return `${ratio > 0 ? '▲' : '▼'} ${pct}% 较上周`;
+  }
+
   function renderKpis(data) {
     const { totals, cost, cacheHitRate, burn } = data;
+    const delta = weekDelta(data.byDay);
+    const deltaText = formatDelta(delta);
+    const calls = (totals.calls || 0).toLocaleString('zh-CN');
     const cards = [
       {
         label: '累计 Token',
         value: formatTokens(totals.total),
-        hint: `${(totals.calls || 0).toLocaleString('zh-CN')} 次调用`,
-        tone: 'accent',
+        hint: `${calls} 次调用`,
+        delta: deltaText,
+        tone: 'running',
       },
       {
         label: '估算成本',
         value: formatUsd(cost.usd),
         hint: cost.unpricedTokens > 0 ? '部分模型无价' : '按官方单价推算',
-        tone: 'violet',
+        delta: cost.unpricedTokens > 0 ? `${formatTokens(cost.unpricedTokens)} 无价` : '',
+        tone: 'stale',
       },
       {
         label: '缓存命中率',
         value: `${(cacheHitRate * 100).toFixed(1)}%`,
         hint: `缓存读 ${formatTokens(totals.cacheRead)}`,
-        tone: 'running',
+        delta: `读 ${formatTokens(totals.cacheRead)} / 总 ${formatTokens(totals.total)}`,
+        tone: 'info',
       },
       {
         label: '近 1 小时',
         value: formatTokens(burn.last1h),
         hint: `约 ${formatTokens(burn.perMinute)} token/分`,
-        tone: 'active',
+        delta: '',
+        tone: 'waiting',
       },
       {
         label: '近 24 小时',
         value: formatTokens(burn.last24h),
         hint: '滚动 24h 窗口',
+        delta: '',
         tone: 'idle',
       },
       {
         label: '推理 Token',
         value: formatTokens(totals.reasoning),
         hint: '思考过程消耗',
+        delta: totals.total ? `占总量 ${((totals.reasoning / totals.total) * 100).toFixed(1)}%` : '',
         tone: 'error',
       },
     ];
+
     /*
      * 增量更新：骨架只建一次，之后只改文字。
      *
@@ -368,7 +398,10 @@ export function createUsageView(root) {
         .map(
           (card) => `
         <article class="usage-kpi" data-tone="${card.tone}">
-          <span class="usage-kpi-label">${card.label}</span>
+          <div class="usage-kpi-head">
+            <span class="usage-kpi-label">${card.label}</span>
+            <span class="usage-kpi-delta"></span>
+          </div>
           <strong class="usage-kpi-value"></strong>
           <span class="usage-kpi-hint"></span>
         </article>`,
@@ -381,9 +414,11 @@ export function createUsageView(root) {
       if (node.dataset.tone !== card.tone) node.dataset.tone = card.tone;
       const value = node.querySelector('.usage-kpi-value');
       const hint = node.querySelector('.usage-kpi-hint');
+      const deltaNode = node.querySelector('.usage-kpi-delta');
       // 只在内容真的变了才写 DOM，避免打断 hover 过渡与文本选中
       if (value && value.textContent !== card.value) value.textContent = card.value;
       if (hint && hint.textContent !== card.hint) hint.textContent = card.hint;
+      if (deltaNode && deltaNode.textContent !== card.delta) deltaNode.textContent = card.delta;
     });
   }
 
@@ -399,7 +434,7 @@ export function createUsageView(root) {
       .map(
         (slice) => `
         <li>
-          <i style="background:${slice.color};box-shadow:0 0 8px ${alpha(slice.color, 0.6)}"></i>
+          <i style="background:${slice.color}"></i>
           <span>${slice.label}</span>
           <b>${formatTokens(slice.value)}</b>
           <em>${((slice.value / total) * 100).toFixed(1)}%</em>
@@ -407,6 +442,8 @@ export function createUsageView(root) {
       )
       .join('');
     el.totalHint.textContent = `合计 ${formatTokens(totals.total)}`;
+    const centerValue = root.querySelector('#usage-donut-value');
+    if (centerValue) centerValue.textContent = formatTokens(totals.total);
   }
 
   function renderTrend(data) {
@@ -443,30 +480,185 @@ export function createUsageView(root) {
     const start = new Date(end);
     start.setDate(start.getDate() - (HEAT_WEEKS * 7 - 1)); // 52 周前的周日
 
+    const todayKey = dayKeyOf(today);
+
     const cells = [];
     for (let w = 0; w < HEAT_WEEKS; w += 1) {
       const column = [];
       for (let d = 0; d < 7; d += 1) {
         const date = new Date(start);
         date.setDate(start.getDate() + w * 7 + d);
-        const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
-          date.getDate(),
-        ).padStart(2, '0')}`;
+        const key = dayKeyOf(date);
         const value = map.get(key);
         const level =
           value === undefined ? -1 : value === 0 ? 0 : Math.min(4, Math.ceil((value / max) * 4));
+        const classes = ['hm-cell'];
+        if (key === todayKey) classes.push('is-today');
+        if (key === selectedDay) classes.push('is-selected');
         column.push(
-          `<i class="hm-cell" data-level="${level}" title="${key} · ${
-            value === undefined ? '无记录' : formatTokens(value)
-          }"></i>`,
+          `<button type="button" class="${classes.join(' ')}" data-day="${key}" data-level="${level}"
+                   title="${key} · ${value === undefined ? '无记录' : formatTokens(value)}"
+                   aria-label="${key} ${value === undefined ? '无记录' : formatTokens(value)}"></button>`,
         );
       }
       cells.push(`<div class="hm-col">${column.join('')}</div>`);
     }
     el.heatmap.innerHTML = `
-      <div class="hm-grid">${cells.join('')}</div>
+      <div class="hm-body">
+        <div class="hm-grid">${cells.join('')}</div>
+        <aside class="hm-side" id="usage-heat-side"></aside>
+      </div>
       <div class="hm-scale">少 <i class="hm-cell" data-level="0"></i><i class="hm-cell" data-level="1"></i><i class="hm-cell" data-level="2"></i><i class="hm-cell" data-level="3"></i><i class="hm-cell" data-level="4"></i> 多</div>`;
+
+    renderHeatSide(data, lastTools);
   }
+
+  function dayKeyOf(date) {
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+      date.getDate(),
+    ).padStart(2, '0')}`;
+  }
+
+  const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+  /**
+   * 热力图右侧：没选中时给聚合统计，选中某天后换成当天的明细。
+   * 明细全部来自 byDay（每天带 usage / byTool / byModel），不是编出来的。
+   */
+  function renderHeatSide(data, tools) {
+    const side = root.querySelector('#usage-heat-side');
+    if (!side) return;
+    const byDay = data.byDay || [];
+    const dayMap = new Map(byDay.map((row) => [row.day, row]));
+    const row = selectedDay ? dayMap.get(selectedDay) : null;
+
+    if (!row) {
+      const active = byDay.filter((item) => (item.total || 0) > 0);
+      const peak = active.reduce((max, item) => Math.max(max, item.total || 0), 0);
+      side.innerHTML = `
+        <div class="hm-side-row"><span>活跃天数</span><b>${active.length} / ${byDay.length}</b></div>
+        <div class="hm-side-row"><span>最长连续</span><b>${longestStreak(byDay)} 天</b></div>
+        <div class="hm-side-row"><span>最高单日</span><b>${formatTokens(peak)} token</b></div>
+        <p class="hm-side-hint">点任意一格查看当天明细</p>`;
+      return;
+    }
+
+    const date = new Date(`${row.day}T00:00:00`);
+    const prev = new Date(date);
+    prev.setDate(prev.getDate() - 1);
+    const prevRow = dayMap.get(dayKeyOf(prev));
+    const usage = row.usage || {};
+    const total = row.total || 0;
+    const calls = Number(usage.calls) || 0;
+
+    const comp = COMPOSITION_PARTS.map((part) => {
+      const value = Number(usage[part.key]) || 0;
+      if (value <= 0 || !total) return '';
+      return `<i style="width:${((value / total) * 100).toFixed(2)}%;background:${part.color}" title="${part.label}: ${formatTokens(value)}"></i>`;
+    }).join('');
+
+    const legend = COMPOSITION_PARTS.map((part) => {
+      const value = Number(usage[part.key]) || 0;
+      if (value <= 0) return '';
+      return `<li><i style="background:${part.color}"></i><span>${part.label}</span><b>${formatTokens(value)}</b></li>`;
+    }).join('');
+
+    const toolRows = Object.entries(row.byTool || {})
+      .map(([toolId, toolUsage]) => ({
+        toolId,
+        label: tools.find((item) => item.id === toolId)?.label || toolId,
+        total: totalTokensOf(toolUsage),
+      }))
+      .filter((item) => item.total > 0)
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 4)
+      .map(
+        (item) =>
+          `<li><span>${escapeText(item.label)}</span><b>${formatTokens(item.total)}</b></li>`,
+      )
+      .join('');
+
+    let deltaHtml = '<span class="hm-detail-delta is-flat">无前一日记录</span>';
+    if (prevRow) {
+      const before = prevRow.total || 0;
+      if (!before) {
+        deltaHtml = '<span class="hm-detail-delta">前一日为 0</span>';
+      } else {
+        const ratio = (total - before) / before;
+        const pct = Math.round(Math.abs(ratio) * 100);
+        const cls = ratio > 0 ? 'is-up' : ratio < 0 ? 'is-down' : 'is-flat';
+        const arrow = ratio > 0 ? '▲' : ratio < 0 ? '▼' : '';
+        deltaHtml = `<span class="hm-detail-delta ${cls}">较前一日 ${arrow} ${pct}%</span>`;
+      }
+    }
+
+    side.innerHTML = `
+      <div class="hm-detail">
+        <div class="hm-detail-head">
+          <div class="hm-detail-date">
+            <b>${row.day}</b>
+            <span>${WEEKDAYS[date.getDay()]}${row.day === dayKeyOf(new Date(data.generatedAt || Date.now())) ? ' · 今天' : ''}</span>
+          </div>
+          <button type="button" class="hm-detail-close" id="usage-heat-close" aria-label="取消选中">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M3.5 3.5L10.5 10.5M10.5 3.5L3.5 10.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+        <div class="hm-detail-total">
+          <b>${formatTokens(total)}</b>
+          <span>token · ${calls.toLocaleString('zh-CN')} 次调用</span>
+        </div>
+        ${deltaHtml}
+        ${comp ? `<div class="hm-detail-comp">${comp}</div>` : ''}
+        ${legend ? `<ul class="hm-detail-legend">${legend}</ul>` : ''}
+        ${toolRows ? `<div class="hm-detail-sub">按工具</div><ul class="hm-detail-tools">${toolRows}</ul>` : ''}
+      </div>`;
+  }
+
+  function totalTokensOf(usage) {
+    if (!usage) return 0;
+    return (
+      (Number(usage.input) || 0) +
+      (Number(usage.output) || 0) +
+      (Number(usage.cacheRead) || 0) +
+      (Number(usage.cacheWrite) || 0) +
+      (Number(usage.reasoning) || 0)
+    );
+  }
+
+  /** 最长连续活跃天数。 */
+  function longestStreak(byDay) {
+    let best = 0;
+    let run = 0;
+    let prevTime = null;
+    for (const row of byDay) {
+      if ((row.total || 0) <= 0) {
+        run = 0;
+        prevTime = null;
+        continue;
+      }
+      const time = new Date(`${row.day}T00:00:00`).getTime();
+      run = prevTime !== null && time - prevTime === 86_400_000 ? run + 1 : 1;
+      prevTime = time;
+      if (run > best) best = run;
+    }
+    return best;
+  }
+
+  // 热力图点选：点格子选中，再点同一格或右上角 ✕ 取消
+  el.heatmap.addEventListener('click', (event) => {
+    if (event.target.closest('#usage-heat-close')) {
+      selectedDay = null;
+      if (lastUsage) renderHeatmap(lastUsage);
+      return;
+    }
+    const cell = event.target.closest('.hm-cell[data-day]');
+    if (!cell) return;
+    const day = cell.dataset.day;
+    selectedDay = selectedDay === day ? null : day;
+    if (lastUsage) renderHeatmap(lastUsage);
+  });
 
   /**
    * 归档徽标：告诉用户历史已经被落盘保存，
@@ -481,7 +673,7 @@ export function createUsageView(root) {
     }
     const oldest = info.oldest ? info.oldest.slice(2).replace(/-/g, '/') : '';
     el.archiveChip.hidden = false;
-    el.archiveChip.innerHTML = `<b>已归档 ${info.days} 天</b><span>自 ${oldest} 起 · 日志被清理也不丢历史</span>`;
+    el.archiveChip.innerHTML = `<b>已归档 ${info.days} 天</b><span>自 ${oldest} 起</span>`;
     el.archiveChip.title = `归档文件：${info.file}`;
   }
 
@@ -493,7 +685,7 @@ export function createUsageView(root) {
           <span class="usage-row-title">${name}</span>
           <span class="usage-row-sub">${sub}</span>
           <div class="usage-row-bar"><i style="width:${(share * 100).toFixed(1)}%;background:${
-            accent || '#5b8cff'
+            accent || '#3b82f6'
           }"></i></div>
         </div>
         <div class="usage-row-num">
@@ -524,7 +716,7 @@ export function createUsageView(root) {
                 total: row.total,
                 cost: row.costBasis === 'unpriced' ? null : row.costUsd,
                 share: row.total / max,
-                accent: tool?.accent || '#5b8cff',
+                accent: tool?.accent || '#3b82f6',
               });
             })
             .join('');
@@ -557,7 +749,7 @@ export function createUsageView(root) {
                 total: row.total,
                 cost: row.costBasis === 'unpriced' ? null : row.costUsd,
                 share: row.total / max,
-                accent: '#b07cff',
+                accent: '#a78bfa',
               });
             })
             .join('');
@@ -600,16 +792,16 @@ export function createUsageView(root) {
       return;
     }
     const metrics = [
-      { label: '样本数', value: latency.count.toLocaleString('zh-CN'), tone: '#5b8cff' },
-      { label: '首字延迟均值', value: formatDuration(latency.avgTtft), tone: '#fbbf24' },
-      { label: '首字延迟 P90', value: formatDuration(latency.p90Ttft), tone: '#fb7185' },
-      { label: '整轮耗时均值', value: formatDuration(latency.avgDuration), tone: '#34d399' },
-      { label: '整轮耗时 P90', value: formatDuration(latency.p90Duration), tone: '#a78bfa' },
+      { label: '样本数', value: latency.count.toLocaleString('zh-CN') },
+      { label: '首字延迟均值', value: formatDuration(latency.avgTtft) },
+      { label: '首字延迟 P90', value: formatDuration(latency.p90Ttft) },
+      { label: '整轮耗时均值', value: formatDuration(latency.avgDuration) },
+      { label: '整轮耗时 P90', value: formatDuration(latency.p90Duration) },
     ];
     el.latency.innerHTML = metrics
       .map(
         (metric) => `
-        <div class="usage-metric" style="--metric-tone:${metric.tone}">
+        <div class="usage-metric">
           <span>${metric.label}</span>
           <b>${metric.value}</b>
         </div>`,
@@ -628,12 +820,10 @@ export function createUsageView(root) {
       return;
     }
     const buckets = [
-      { label: '<1s', min: 0, max: 1000, tone: '#34d399' },
-      { label: '1–3s', min: 1000, max: 3000, tone: '#5b8cff' },
-      { label: '3–8s', min: 3000, max: 8000, tone: '#a78bfa' },
-      { label: '8–20s', min: 8000, max: 20000, tone: '#fbbf24' },
-      { label: '20–60s', min: 20000, max: 60000, tone: '#fb923c' },
-      { label: '>60s', min: 60000, max: Infinity, tone: '#fb7185' },
+      { label: '< 1s', min: 0, max: 1000, tone: '#10b981' },
+      { label: '1 – 5s', min: 1000, max: 5000, tone: '#10b981' },
+      { label: '5 – 15s', min: 5000, max: 15000, tone: '#f5a623' },
+      { label: '> 15s', min: 15000, max: Infinity, tone: '#ff4d4f' },
     ];
     const counts = buckets.map(() => 0);
     for (const item of valid) {
@@ -669,7 +859,7 @@ export function createUsageView(root) {
             (count / peak) *
             100
           ).toFixed(1)}%;--dist-tone:${bucket.tone}"></i></span>
-          <span class="usage-dist-num">${count} · ${percents[index]}%</span>
+          <span class="usage-dist-num">${percents[index]}% · ${count}</span>
         </div>`;
       })
       .join('');
@@ -734,27 +924,19 @@ export function createUsageView(root) {
 
   function categoryColor(key) {
     const map = {
-      systemprompt: '#5b8cff',
-      conversation: '#34d399',
+      systemprompt: '#3b82f6',
+      conversation: '#10b981',
       messages: '#a78bfa',
-      tools: '#fbbf24',
-      mcp: '#fb7185',
+      tools: '#f5a623',
+      mcp: '#ff4d4f',
       skills: '#22d3ee',
-      memory: '#c084fc',
-      other: '#64748b',
+      memory: '#7c3aed',
+      other: '#71717a',
     };
-    return map[String(key).toLowerCase()] || '#64748b';
+    return map[String(key).toLowerCase()] || '#71717a';
   }
 
   /* --------------------------- 分维度明细 --------------------------- */
-
-  /** Token 构成堆叠条：输入 / 输出 / 缓存读 / 缓存写。 */
-  const COMPOSITION_PARTS = [
-    { key: 'input', label: '输入', color: '#5b8cff' },
-    { key: 'output', label: '输出', color: '#34d399' },
-    { key: 'cacheRead', label: '缓存读', color: '#a78bfa' },
-    { key: 'cacheWrite', label: '缓存写', color: '#fbbf24' },
-  ];
 
   function compositionBar(usage, total) {
     const pieces = COMPOSITION_PARTS.map((part) => {
@@ -785,7 +967,7 @@ export function createUsageView(root) {
           key: row.model,
           name: row.model,
           logo: '',
-          accent: '#b07cff',
+          accent: '#a78bfa',
           usage: row.usage,
           total: row.total,
           calls: Number(row.usage?.calls) || 0,
@@ -807,7 +989,7 @@ export function createUsageView(root) {
           accent: tool?.accent,
           size: 20,
         }),
-        accent: tool?.accent || '#5b8cff',
+        accent: tool?.accent || '#3b82f6',
         usage: row.usage,
         total: row.total,
         calls: Number(row.usage?.calls) || 0,
@@ -852,7 +1034,7 @@ export function createUsageView(root) {
                   <td class="col-num"><b>${formatTokens(row.total)}</b></td>
                   <td class="col-num">
                     <span class="usage-share">
-                      <i style="width:${(share * 100).toFixed(1)}%;background:${row.accent}"></i>
+                      <i style="width:${(share * 100).toFixed(1)}%"></i>
                     </span>
                     <em>${(share * 100).toFixed(1)}%</em>
                   </td>

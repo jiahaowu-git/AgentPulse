@@ -4,12 +4,12 @@
  * 数据由主进程通过 IPC 推送（board:data），页面只负责渲染。
  */
 const STATUS = {
-  running: { label: '运行中', color: '#10b981' },
-  active: { label: '活跃', color: '#f59e0b' },
-  idle: { label: '空闲', color: '#3b82f6' },
-  stale: { label: '历史', color: '#64748b' },
-  unknown: { label: '未激活', color: '#64748b' },
-  error: { label: '异常', color: '#f43f5e' },
+  running: { label: '运行中', tone: 'running' },
+  active: { label: '等待输入', tone: 'waiting' },
+  idle: { label: '空闲', tone: 'idle' },
+  stale: { label: '历史', tone: 'stale' },
+  unknown: { label: '未激活', tone: 'offline' },
+  error: { label: '异常', tone: 'error' },
 };
 
 const LOGOS = {
@@ -18,6 +18,7 @@ const LOGOS = {
   codebuddy: 'codebuddy.png',
   'minimax-code': 'minimax-code.png',
   gemini: 'gemini.png',
+  antigravity: 'antigravity.png',
   cursor: 'cursor.png',
   trae: 'trae.png',
   doubao: 'doubao.png',
@@ -98,9 +99,33 @@ function logoHtml(tool) {
   const base = window.board?.logoBase || '../public/logos/';
   const initial = escapeHtml((tool.label || '?').slice(0, 1).toUpperCase());
   if (file) {
-    return `<img src="${base}${file}" alt="" onerror="this.outerHTML='<span class=&quot;w-logo-text&quot; style=&quot;--row-color:${accent}&quot;>${initial}</span>'">`;
+    return `<span class="tool-logo"><img src="${base}${file}" alt="" onerror="this.parentNode.outerHTML='<span class=&quot;tool-logo w-logo-text&quot; style=&quot;--logo-accent:${accent}&quot;>${initial}</span>'"></span>`;
   }
-  return `<span class="w-logo-text" style="--row-color:${accent}">${initial}</span>`;
+  return `<span class="tool-logo w-logo-text" style="--logo-accent:${accent}">${initial}</span>`;
+}
+
+/**
+ * 环形进度的弧线：真实 SVG A 弧，不用 stroke-dasharray 伪装。
+ * 画布 120×120，圆心 (60,60)，半径 50，起点在正上方顺时针扫。
+ */
+function ringPath(share) {
+  const s = Math.max(0, Math.min(1, Number(share) || 0));
+  if (s <= 0) return '';
+  const r = 50;
+  const cx = 60;
+  const cy = 60;
+  if (s >= 0.999) {
+    // 整圆：单条 A 弧画不出闭合圆，拆成两个半圆
+    return `M${cx} ${cy - r}A${r} ${r} 0 1 1 ${cx} ${cy + r}A${r} ${r} 0 1 1 ${cx} ${cy - r}`;
+  }
+  const a0 = -Math.PI / 2;
+  const a1 = a0 + s * Math.PI * 2;
+  const x0 = cx + r * Math.cos(a0);
+  const y0 = cy + r * Math.sin(a0);
+  const x1 = cx + r * Math.cos(a1);
+  const y1 = cy + r * Math.sin(a1);
+  const large = s > 0.5 ? 1 : 0;
+  return `M${x0.toFixed(2)} ${y0.toFixed(2)}A${r} ${r} 0 ${large} 1 ${x1.toFixed(2)} ${y1.toFixed(2)}`;
 }
 
 function render(payload) {
@@ -128,13 +153,10 @@ function render(payload) {
 
   // ---- 环形进度：运行中工具占比 ----
   const share = tools.length ? runningTools.length / tools.length : 0;
-  const dash = 314 * (1 - Math.min(1, share));
-  const color = anyRunning ? STATUS.running.color : STATUS.stale.color;
   const ring = $('ring-fg');
   if (ring) {
-    ring.style.strokeDashoffset = String(dash);
-    ring.style.stroke = color;
-    ring.style.filter = `drop-shadow(0 0 5px ${color}88)`;
+    ring.setAttribute('d', ringPath(share));
+    ring.style.stroke = anyRunning ? 'var(--status-running)' : 'var(--status-offline)';
   }
   $('r-running').textContent = String(runningTools.length);
 
@@ -148,7 +170,7 @@ function render(payload) {
         : tool.processCount
           ? `${tool.processCount} 进程`
           : meta.label;
-      return `<li style="--row-color:${safeColor(meta.color)}">
+      return `<li>
         ${logoHtml(tool)}
         <span class="w-name">${escapeHtml(tool.label)}</span>
         <span class="w-state">${escapeHtml(detail)}</span>
@@ -158,7 +180,7 @@ function render(payload) {
 
   // ---- 底栏 ----
   if (usage) {
-    $('f-tokens').textContent = `已用 ${formatTokens(usage.totals?.total)}`;
+    $('f-tokens').textContent = `${formatTokens(usage.totals?.total)} token`;
     $('f-cache').textContent = `缓存 ${((usage.cacheHitRate || 0) * 100).toFixed(0)}%`;
     $('f-cost').textContent = formatUsd(usage.cost?.usd);
   }
@@ -193,7 +215,7 @@ function renderSystem(system) {
   }
 }
 
-/** 迷你模式：运行中数 / token 速率 / 在线工具 logo 堆叠。 */
+/** 迷你模式：运行中数 / token 速率 / 在线工具 logo。 */
 function renderMini(runningTools, anyRunning, rate, tools) {
   $('pulse-mini').classList.toggle('is-running', anyRunning);
   $('m-running').textContent = String(runningTools.length);
@@ -212,7 +234,7 @@ function renderMini(runningTools, anyRunning, rate, tools) {
 /**
  * 两种尺寸：
  *   full 普通 344×282
- *   mini 迷你 214×60（单行胶囊）
+ *   mini 迷你 214×60（两行胶囊）
  */
 const MODES = {
   full: { width: 344, height: 282, label: '普通' },
@@ -319,14 +341,6 @@ document.addEventListener('pointerup', onDragEnd);
 
 $('btn-open').addEventListener('click', () => window.board.openMain());
 $('btn-hide').addEventListener('click', () => window.board.toggleWidget());
-$('btn-open-mini').addEventListener('click', (event) => {
-  event.stopPropagation();
-  window.board.openMain();
-});
-$('btn-hide-mini').addEventListener('click', (event) => {
-  event.stopPropagation();
-  window.board.toggleWidget();
-});
 $('btn-compact').addEventListener('click', () => applyMode(otherMode(currentMode)));
 $('btn-expand-mini').addEventListener('click', (event) => {
   event.stopPropagation();
@@ -338,6 +352,7 @@ window.board.onWidgetMode((mode) => applyMode(mode, false));
 window.board.onWidgetClickThrough?.((enabled) => {
   const lock = $('w-lock');
   if (lock) lock.hidden = !enabled;
+  document.body.classList.toggle('is-locked', Boolean(enabled));
 });
 window.board.onError(() => {
   $('pulse').classList.remove('is-running');

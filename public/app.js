@@ -1,5 +1,5 @@
 /**
- * AgentPulse前端。
+ * AgentPulse 前端。
  *
  * 数据流：
  *   SSE  /api/stream             → 全量活动快照（状态变化即推送）
@@ -38,17 +38,35 @@ const state = {
   },
 };
 
-/** 状态色谱：与 CSS 变量一一对应（克制的中性色，高饱和只留给状态本身）。 */
+/**
+ * 状态元数据。
+ *
+ * tone 对应设计稿的语义状态色（running / waiting / idle / error / stale / offline），
+ * 具体色值在 CSS 的 [data-tone] 规则里，JS 不再拼颜色。
+ */
 const STATUS_META = {
-  running: { label: '运行中', color: '#10b981', order: 0 },
-  active: { label: '活跃', color: '#f59e0b', order: 1 },
-  idle: { label: '空闲', color: '#3b82f6', order: 2 },
-  unknown: { label: '未激活', color: '#64748b', order: 3 },
-  error: { label: '异常', color: '#f43f5e', order: 4 },
-  stale: { label: '历史', color: '#525c6e', order: 5 },
+  running: { label: '运行中', tone: 'running', order: 0 },
+  active: { label: '等待输入', tone: 'waiting', order: 1 },
+  idle: { label: '空闲', tone: 'idle', order: 2 },
+  unknown: { label: '未激活', tone: 'offline', order: 3 },
+  error: { label: '异常', tone: 'error', order: 4 },
+  stale: { label: '历史', tone: 'stale', order: 5 },
+};
+
+/** 指标卡的走势线颜色跟着卡片的状态色调走。 */
+const TONE_COLOR = {
+  running: '#10b981',
+  waiting: '#f5a623',
+  idle: '#71717a',
+  error: '#ff4d4f',
+  stale: '#a78bfa',
+  info: '#3b82f6',
+  offline: '#52525b',
 };
 
 const SPARK_MAX = 44;
+/** 首帧铺的同值基线点数：让走势线立刻可读，但不参与趋势比较。 */
+const SPARK_SEED = 8;
 
 /** 用量视图实例（必须在使用它的初始化代码之前声明，避免 TDZ）。 */
 let usageView = null;
@@ -157,7 +175,7 @@ function escapeHtml(value) {
 
 function toast(message, kind = 'info', ttl = 3600) {
   const node = document.createElement('div');
-  node.className = `toast${kind === 'error' ? ' is-error' : kind === 'success' ? ' is-success' : ''}`;
+  node.className = `toast is-${kind}`;
   node.textContent = message;
   el.toastStack.appendChild(node);
   setTimeout(() => {
@@ -168,7 +186,7 @@ function toast(message, kind = 'info', ttl = 3600) {
 }
 
 function statusMeta(status) {
-  return STATUS_META[status] ?? { label: status || '未知', color: '#5d677e', order: 9 };
+  return STATUS_META[status] ?? { label: status || '未知', tone: 'offline', order: 9 };
 }
 
 function accentOf(toolId) {
@@ -181,26 +199,40 @@ function toolShortName(toolId) {
   return tool?.short ?? tool?.label ?? toolId;
 }
 
-/** hex + alpha → rgba() */
-function alpha(hex, a) {
-  const value = hex.replace('#', '');
-  const full = value.length === 3 ? value.split('').map((c) => c + c).join('') : value;
-  const num = parseInt(full, 16);
-  return `rgba(${(num >> 16) & 255}, ${(num >> 8) & 255}, ${num & 255}, ${a})`;
+/** 内存按 MB / GB 展示，其余按整数计数。 */
+function formatMemory(mb) {
+  const n = Math.round(Number(mb) || 0);
+  return n >= 1024 ? `${(n / 1024).toFixed(1)}GB` : `${n}MB`;
+}
+
+/**
+ * 趋势指示：比较采样窗口的首尾。
+ * 指标卡不允许空着这个位置——没有趋势的 KPI 卡等于没有信息量。
+ * 前 SPARK_SEED 个点是首帧铺的同值基线，不参与比较，所以至少要两次真实采样才出数。
+ */
+function formatDelta(series, format) {
+  if (!series || series.length <= SPARK_SEED + 1) return '—';
+  const diff = series[series.length - 1] - series[SPARK_SEED];
+  if (!diff) return '持平';
+  return `${diff > 0 ? '▲' : '▼'} ${format(Math.abs(diff))}`;
 }
 
 /* ------------------------------ 迷你走势图 ------------------------------ */
 
-function pushSpark(store, values) {
+function pushSpark(store, value) {
   // 首次采样时先铺一段同值，让图形立刻可读
   if (!store.length) {
-    for (let i = 0; i < 8; i += 1) store.push(values);
+    for (let i = 0; i < SPARK_SEED; i += 1) store.push(value);
   } else {
-    store.push(values);
+    store.push(value);
   }
   if (store.length > SPARK_MAX) store.shift();
 }
 
+/**
+ * 走势线：只有一条 1.6px 折线。
+ * 设计稿明确不要坐标轴、网格、端点圆点与渐变填充。
+ */
 function drawSparkline(canvas, values, color) {
   if (!canvas) return;
   const dpr = window.devicePixelRatio || 1;
@@ -213,86 +245,38 @@ function drawSparkline(canvas, values, color) {
   const ctx = canvas.getContext('2d');
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
-  if (!values || !values.length) return;
+  if (!values || values.length < 2) return;
 
-  // 采样点不足时只画基线，避免单点被填成实心块
-  if (values.length < 3) {
-    ctx.beginPath();
-    ctx.moveTo(0, height - 1.5);
-    ctx.lineTo(width, height - 1.5);
-    ctx.strokeStyle = alpha(color, 0.28);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(width - 1.5, height - 1.5, 1.8, 0, Math.PI * 2);
-    ctx.fillStyle = alpha(color, 0.75);
-    ctx.fill();
-    return;
-  }
-
-  // 留 25% 顶部余量，恒定序列不会顶到边缘被填成实心块
+  // 留 25% 顶部余量，恒定序列不会顶到边缘
   const max = Math.max(...values, 1) * 1.25;
   const step = width / (values.length - 1);
   const yOf = (v) => height - 1.5 - (v / max) * (height - 3);
 
-  const path = () => {
-    ctx.beginPath();
-    values.forEach((v, i) => {
-      const x = i * step;
-      const y = yOf(v);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    });
-  };
-
-  path();
-  ctx.lineTo(width, height);
-  ctx.lineTo(0, height);
-  ctx.closePath();
-  const fill = ctx.createLinearGradient(0, 0, 0, height);
-  fill.addColorStop(0, alpha(color, 0.13));
-  fill.addColorStop(1, alpha(color, 0));
-  ctx.fillStyle = fill;
-  ctx.fill();
-
-  path();
+  ctx.beginPath();
+  values.forEach((v, i) => {
+    const x = i * step;
+    const y = yOf(v);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  });
   ctx.strokeStyle = color;
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = 1.6;
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.shadowColor = alpha(color, 0.75);
-  ctx.shadowBlur = 4;
   ctx.stroke();
-  ctx.shadowBlur = 0;
-
-  const lastX = width - 1;
-  const lastY = yOf(values[values.length - 1]);
-  ctx.beginPath();
-  ctx.arc(lastX, lastY, 2.1, 0, Math.PI * 2);
-  ctx.fillStyle = color;
-  ctx.fill();
-  ctx.beginPath();
-  ctx.arc(lastX, lastY, 4.2, 0, Math.PI * 2);
-  ctx.fillStyle = alpha(color, 0.22);
-  ctx.fill();
 }
 
 function renderStatSparks() {
-  const tones = {
-    activeTools: '#34d399',
-    runningSessions: '#34d399',
-    runningProcesses: '#5b8cff',
-    totalSessions: '#60a5fa',
-    memoryMb: '#b07cff',
-  };
   document.querySelectorAll('[data-spark]').forEach((node) => {
     const key = node.dataset.spark;
+    const card = node.closest('[data-tone]');
+    const color = TONE_COLOR[card?.dataset.tone] ?? TONE_COLOR.idle;
     let canvas = node.querySelector('canvas');
     if (!canvas) {
       canvas = document.createElement('canvas');
       node.appendChild(canvas);
     }
-    drawSparkline(canvas, state.spark[key], tones[key] ?? '#5b8cff');
+    drawSparkline(canvas, state.spark[key], color);
   });
 }
 
@@ -306,12 +290,12 @@ function connectStream() {
 
   source.addEventListener('open', () => {
     state.connected = true;
-    setConnState('live', '实时连接');
+    setConnState('connected', '已连接');
   });
 
   source.addEventListener('state', (event) => {
     state.connected = true;
-    setConnState('live', '实时连接');
+    setConnState('connected', '已连接');
     try {
       applySnapshot(JSON.parse(event.data));
     } catch (error) {
@@ -321,13 +305,13 @@ function connectStream() {
 
   source.addEventListener('error', () => {
     state.connected = false;
-    setConnState('error', '重连中');
+    setConnState('reconnecting', '重连中');
   });
 }
 
 function setConnState(kind, text) {
   el.conn.dataset.state = kind;
-  el.conn.querySelector('.conn-text').textContent = text;
+  el.conn.textContent = text;
 }
 
 /**
@@ -344,7 +328,7 @@ function connectIpcBridge() {
     if (!payload) return;
     if (payload.snapshot) {
       state.connected = true;
-      setConnState('live', '实时连接');
+      setConnState('connected', '已连接');
       applySnapshot(payload.snapshot);
     }
     if (payload.system) renderSystem(payload.system);
@@ -366,7 +350,7 @@ function connectIpcBridge() {
   });
   window.board.onError?.(() => {
     state.connected = false;
-    setConnState('error', '重连中');
+    setConnState('reconnecting', '重连中');
   });
   // 拖动窗口时暂停定时器与过渡动画，松手后恢复
   window.board.onDragging?.((dragging) => {
@@ -433,37 +417,52 @@ function applySnapshot(snapshot) {
 
 function renderStats(snapshot) {
   const stats = snapshot.stats || {};
-  $('stat-active').textContent = stats.activeTools ?? 0;
-  $('stat-sessions').textContent = stats.runningSessions ?? 0;
-  $('stat-processes').textContent = stats.runningProcesses ?? 0;
-  $('stat-total').textContent = stats.totalSessions ?? 0;
+  const activeTools = stats.activeTools ?? 0;
+  const runningSessions = stats.runningSessions ?? 0;
+  const runningProcesses = stats.runningProcesses ?? 0;
+  const totalSessions = stats.totalSessions ?? 0;
   const memoryMb = Math.round(stats.memoryMb ?? 0);
-  $('stat-memory').textContent = memoryMb >= 1024 ? `${(memoryMb / 1024).toFixed(1)} GB` : `${memoryMb} MB`;
+
+  $('stat-active').textContent = activeTools;
+  $('stat-sessions').textContent = runningSessions;
+  $('stat-processes').textContent = runningProcesses;
+  $('stat-total').textContent = totalSessions.toLocaleString('zh-CN');
+  $('stat-memory').textContent = formatMemory(memoryMb);
 
   $('stat-active-hint').textContent = `共 ${stats.tools ?? 0} 个工具`;
 
   // 「运行中会话」原先写「活跃中 0」，和主数字含义重叠且自相矛盾。
   // 改成有时间信息量的维度：最近一次活跃是多久之前。
-  const runningSessions = (snapshot.activities || []).filter(
+  const running = (snapshot.activities || []).filter(
     (item) => item.kind === 'session' && item.status === 'running',
   );
-  const lastActive = runningSessions.reduce(
-    (max, item) => Math.max(max, item.lastActivityAt || 0),
-    0,
-  );
+  const lastActive = running.reduce((max, item) => Math.max(max, item.lastActivityAt || 0), 0);
   $('stat-sessions-hint').textContent = lastActive
     ? `最近 ${formatAge(Date.now() - lastActive)}`
     : '暂无运行中会话';
 
   $('stat-processes-hint').textContent = 'AI 工具进程';
   $('stat-total-hint').textContent = '含已归档会话';
-  $('stat-memory-hint').textContent = `约 ${memoryMb} MB`;
+  $('stat-memory-hint').textContent = `峰值 ${formatMemory(state.spark.memoryMb.length ? Math.max(...state.spark.memoryMb) : memoryMb)}`;
 
-  pushSpark(state.spark.memoryMb, Math.round(stats.memoryMb ?? 0));
+  pushSpark(state.spark.activeTools, activeTools);
+  pushSpark(state.spark.runningSessions, runningSessions);
+  pushSpark(state.spark.runningProcesses, runningProcesses);
+  pushSpark(state.spark.totalSessions, totalSessions);
+  pushSpark(state.spark.memoryMb, memoryMb);
+
+  // 趋势指示：比较采样窗口首尾，指标卡不允许空着这一格
+  const count = (n) => Math.round(n).toLocaleString('zh-CN');
+  $('stat-active-delta').textContent = formatDelta(state.spark.activeTools, count);
+  $('stat-sessions-delta').textContent = formatDelta(state.spark.runningSessions, count);
+  $('stat-processes-delta').textContent = formatDelta(state.spark.runningProcesses, count);
+  $('stat-total-delta').textContent = formatDelta(state.spark.totalSessions, count);
+  $('stat-memory-delta').textContent = formatDelta(state.spark.memoryMb, formatMemory);
+
   renderStatSparks();
 }
 
-/** 状态分布带：一眼看出所有活动的状态构成，点击可筛选。 */
+/** 状态分布带：堆叠条 + 状态胶囊，点击可筛选。 */
 function renderRibbon(snapshot) {
   const activities = snapshot?.activities || [];
   const counts = new Map();
@@ -477,7 +476,7 @@ function renderRibbon(snapshot) {
 
   if (!entries.length) {
     el.ribbonBar.innerHTML = '';
-    el.ribbonLegend.innerHTML = '<span class="ribbon-item">暂无活动</span>';
+    el.ribbonLegend.innerHTML = '<span class="ribbon-hint">暂无活动</span>';
     el.ribbonHint.textContent = '';
     return;
   }
@@ -488,9 +487,9 @@ function renderRibbon(snapshot) {
       const meta = statusMeta(status);
       const active = state.statusFilter === status ? ' is-active' : '';
       const pct = ((count / total) * 100).toFixed(1);
-      return `<div class="ribbon-seg${active}" data-status="${escapeHtml(status)}"
+      return `<div class="ribbon-seg${active}" data-status="${escapeHtml(status)}" data-tone="${meta.tone}"
                    title="${escapeHtml(meta.label)} ${count} 条 (${pct}%)"
-                   style="flex:${count} 1 0;background:linear-gradient(90deg,${meta.color},${alpha(meta.color, 0.55)})"></div>`;
+                   style="flex:${count} 1 0"></div>`;
     })
     .join('');
 
@@ -498,10 +497,9 @@ function renderRibbon(snapshot) {
     .map(([status, count]) => {
       const meta = statusMeta(status);
       const active = state.statusFilter === status ? ' is-active' : '';
-      return `<span class="ribbon-item${active}" data-status="${escapeHtml(status)}">
-                <i style="background:${meta.color};box-shadow:0 0 8px ${alpha(meta.color, 0.7)}"></i>
+      return `<button type="button" class="ribbon-item${active}" data-status="${escapeHtml(status)}" data-tone="${meta.tone}">
                 ${escapeHtml(meta.label)} <b>${count}</b>
-              </span>`;
+              </button>`;
     })
     .join('');
 
@@ -525,13 +523,13 @@ function toggleStatusFilter(status) {
 
 function renderToolStrip(snapshot) {
   if (!snapshot) {
-    el.toolGrid.innerHTML = '<div class="empty-state" style="padding:8px">正在识别 AI 工具…</div>';
+    el.toolGrid.innerHTML = '<div class="empty-state">正在识别 AI 工具…</div>';
     return;
   }
 
   const tools = snapshot.tools || [];
   if (!tools.length) {
-    el.toolGrid.innerHTML = '<div class="empty-state" style="padding:8px">未检测到 AI 工具</div>';
+    el.toolGrid.innerHTML = '<div class="empty-state">未检测到 AI 工具</div>';
     return;
   }
 
@@ -539,6 +537,7 @@ function renderToolStrip(snapshot) {
     .map((tool) => {
       const active = state.toolFilter === tool.id;
       const status = tool.status || 'unknown';
+      const meta = statusMeta(status);
       // 未激活 / 已归档的工具整体降噪，视线先落在真正在跑的那几个上
       const dim = status === 'unknown' || status === 'stale' ? ' is-inactive' : '';
       const bits = [];
@@ -548,21 +547,17 @@ function renderToolStrip(snapshot) {
       if (tool.memoryMb) bits.push(`${tool.memoryMb}MB`);
       if (!bits.length) bits.push('无活动');
       return `
-        <button class="tool-card${tool.running ? ' is-running' : ''}${active ? ' is-active' : ''}${dim}"
+        <button class="tool-card${active ? ' is-active' : ''}${dim}"
                 data-tool="${escapeHtml(tool.id)}"
-                data-status="${escapeHtml(status)}"
-                style="--tool-accent:${escapeHtml(tool.accent || '#64748b')}">
+                data-tone="${meta.tone}"
+                title="${escapeHtml(tool.label)} · ${escapeHtml(meta.label)}">
           <div class="tool-card-top">
             ${logoHtml(tool.id, {
               label: tool.label,
               accent: tool.accent || '#64748b',
               size: 22,
-              className: 'tool-card-logo',
             })}
             <span class="tool-name">${escapeHtml(tool.label)}</span>
-            <span class="tool-status status-pill" data-state="${escapeHtml(status)}"><i></i><span>${escapeHtml(
-              statusMeta(status).label,
-            )}</span></span>
           </div>
           <div class="tool-meta">${bits.join(' · ')}</div>
         </button>`;
@@ -618,7 +613,7 @@ function visibleActivities() {
 function renderActivityList(snapshot) {
   if (!snapshot) {
     el.activityList.innerHTML =
-      '<div class="empty-state">正在扫描本机 AI 工具与活动…<br /><span style="font-size:11px;opacity:.7">首次扫描需要读取各工具会话库，约 1–2 秒</span></div>';
+      '<div class="empty-state">正在扫描本机 AI 工具与活动…<br />首次扫描需要读取各工具会话库，约 1–2 秒</div>';
     el.activityCount.textContent = '扫描中';
     return;
   }
@@ -659,16 +654,15 @@ function renderActivityList(snapshot) {
       return `
         <button class="activity${state.selectedKey === item.key ? ' is-selected' : ''}"
                 data-key="${escapeHtml(item.key)}"
-                data-status="${escapeHtml(item.status)}"
-                style="--tool-accent:${escapeHtml(accentOf(item.tool))};--status:${meta.color};--status-soft:${alpha(meta.color, 0.14)};--status-glow:${alpha(meta.color, 0.45)}">
+                data-tone="${meta.tone}">
           <div class="activity-head">
-            <span class="tool-badge tool-badge-logo">${logoHtml(item.tool, {
+            <span class="tool-badge">${logoHtml(item.tool, {
               label: item.toolLabel,
               accent: accentOf(item.tool),
-              size: 15,
+              size: 14,
             })}<span>${escapeHtml(toolShortName(item.tool))}</span></span>
             <span class="activity-title">${escapeHtml(title)}</span>
-            <span class="status-pill" data-state="${escapeHtml(item.status)}"><i></i><span>${escapeHtml(meta.label)}</span></span>
+            <span class="activity-status">${escapeHtml(meta.label)}</span>
           </div>
           ${
             summary
@@ -720,15 +714,10 @@ function renderDetail() {
   el.detailPanel.setAttribute('aria-hidden', 'false');
   el.scrim.hidden = false;
 
-  const accent = accentOf(item.tool);
   const meta = statusMeta(item.status);
-  el.detail.style.setProperty('--tool-accent', accent);
   el.detailTool.textContent = item.toolLabel;
-  el.detailTool.style.setProperty('--tool-accent', accent);
-  el.detailStatus.dataset.state = item.status;
-  el.detailStatus.style.setProperty('--status', meta.color);
-  el.detailStatus.style.setProperty('--status-soft', alpha(meta.color, 0.14));
-  el.detailStatus.querySelector('span').textContent = meta.label;
+  el.detailStatus.dataset.tone = meta.tone;
+  el.detailStatus.textContent = meta.label;
   el.detailTitle.textContent = item.title;
 
   const rows = [
@@ -764,17 +753,17 @@ function renderDetail() {
 
   const actions = [];
   if (item.kind === 'session' && item.tool === 'minimax-code') {
-    actions.push({ id: 'jump', label: '在桌面端打开', primary: true });
+    actions.push({ id: 'jump', label: '在桌面端打开', variant: 'btn-primary' });
   }
   if (item.workspace) {
-    actions.push({ id: 'workspace', label: '打开工作区' });
+    actions.push({ id: 'workspace', label: '打开工作区', variant: '' });
   }
-  actions.push({ id: 'copy', label: '复制 ID' });
+  actions.push({ id: 'copy', label: '复制 ID', variant: 'btn-ghost' });
 
   el.detailActions.innerHTML = actions
     .map(
       (action) =>
-        `<button class="btn${action.primary ? ' btn-primary' : ''}" data-action="${action.id}">${escapeHtml(action.label)}</button>`,
+        `<button class="btn ${action.variant}" data-action="${action.id}">${escapeHtml(action.label)}</button>`,
     )
     .join('');
 
@@ -832,7 +821,7 @@ function renderMessages() {
         ? `<div class="message-body">${escapeHtml(message.text)}</div>`
         : toolsHtml
           ? ''
-          : '<div class="message-body" style="color:var(--text-faint)">（无正文）</div>';
+          : '<div class="message-body">（无正文）</div>';
       return `
         <div class="message" data-role="${escapeHtml(message.role)}">
           <div class="message-head">
@@ -1085,14 +1074,6 @@ function setView(view) {
     usageView.update(state.usage, state.snapshot?.tools || []);
     // Electron 下用量由主进程随 board:data 推送，不必自己再拉一次
     if (!IS_ELECTRON) loadUsage();
-    // 重新触发入场动画（窗口在后台时首帧动画可能没跑起来）
-    requestAnimationFrame(() => {
-      el.viewUsage.querySelectorAll('.usage-card, .usage-kpi').forEach((node) => {
-        node.style.animation = 'none';
-        void node.offsetHeight;
-        node.style.animation = '';
-      });
-    });
   } else if (state.selectedKey) {
     // 切回实时视图：消息轮询在用量视图下是暂停的，这里立即补一次
     loadMessages();

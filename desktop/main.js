@@ -292,6 +292,33 @@ function createMainWindow(initialHash = '') {
         await new Promise((resolve) => setTimeout(resolve, 700));
       }
 
+      // BOARD_CAPTURE_DAY=1：截图前点选热力图里最后一个有数据的日期，核对右侧明细。
+      if (process.env.BOARD_CAPTURE_DAY) {
+        const result = await mainWindow.webContents.executeJavaScript(
+          `(() => new Promise((resolve) => {
+             let tries = 0;
+             const tick = () => {
+               const cell = [...document.querySelectorAll('.hm-cell[data-day]')]
+                 .filter((node) => Number(node.dataset.level) >= 1)
+                 .pop();
+               if (cell) {
+                 cell.click();
+                 setTimeout(() => {
+                   const side = document.querySelector('#usage-heat-side');
+                   resolve('clicked:' + (side ? side.textContent.replace(/\\s+/g, ' ').trim().slice(0, 90) : 'no-side'));
+                 }, 400);
+                 return;
+               }
+               if (tries++ > 60) { resolve('not-found'); return; }
+               setTimeout(tick, 100);
+             };
+             tick();
+           }))()`,
+        );
+        console.log(`[desktop] 热力图选中 → ${result}`);
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      }
+
       try {
         const image = await mainWindow.webContents.capturePage();
         fs.writeFileSync(capture, image.toPNG());
