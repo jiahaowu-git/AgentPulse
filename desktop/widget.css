@@ -66,6 +66,17 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/*
+ * hidden 属性必须能压过作者样式。
+ *
+ * 浏览器默认的 [hidden] { display:none } 优先级最低，
+ * 而 .w-lock 为了排图标设了 display:flex —— 不加这条，
+ * 穿透提示条就会永久显示，哪怕穿透态是关的。
+ */
+[hidden] {
+  display: none !important;
+}
+
 .shell {
   position: relative;
   height: 100%;

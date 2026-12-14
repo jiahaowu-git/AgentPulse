@@ -26,3 +26,9 @@ desktop.ini
 *.bak
 *.swp
 *~
+
+# 宣传片生成物（素材可由 promo/capture.ps1 重抓，成片不入库）
+promo/assets/
+promo/preview/
+promo/*.mp4
+__pycache__/

@@ -106,12 +106,6 @@ function clampToWorkArea(x, y, width, height) {
     y: Math.min(Math.max(y, area.y), area.y + area.height - height),
   };
 }
-{
-  const modeArg = process.argv.find((arg) => arg.startsWith('--widget-mode='));
-  const wanted = modeArg ? modeArg.split('=')[1] : '';
-  if (WIDGET_MODES[wanted]) widgetMode = wanted;
-}
-
 /* ------------------------------ 服务端管理 ------------------------------ */
 
 let serverProcess = null;
@@ -198,11 +192,17 @@ let mainWindowShown = false;
 
 function createMainWindow(initialHash = '') {
   const capture = process.env.BOARD_CAPTURE;
+  // 截图自检可指定窗口尺寸。deviceScaleFactor 在 Windows 上不生效，
+  // 真正提高清晰度的是 BOARD_CAPTURE_ZOOM（见下方 setZoomFactor）。
+  const capW = Number(process.env.BOARD_CAPTURE_W) || 1440;
+  const capH = Number(process.env.BOARD_CAPTURE_H) || (capture ? 1700 : 900);
+  const capScale = Number(process.env.BOARD_CAPTURE_SCALE) || 0;
   mainWindow = new BrowserWindow({
-    width: 1440,
-    height: capture ? 1700 : 900,
+    width: capW,
+    height: capH,
     minWidth: 920,
     minHeight: 620,
+    deviceScaleFactor: capScale,
     show: false,
     backgroundColor: '#0A0C10',
     title: 'AgentPulse',
@@ -264,7 +264,8 @@ function createMainWindow(initialHash = '') {
   // 开发自检：BOARD_CAPTURE=<png 路径> 时截取窗口画面后退出
   if (capture) {
     mainWindow.webContents.once('did-finish-load', async () => {
-      await new Promise((resolve) => setTimeout(resolve, 3200));
+      // 数据走 SSE 推送，首次连接偶尔要几秒：等够再截，否则会截到「连接中」的空态。
+      await new Promise((resolve) => setTimeout(resolve, 5000));
 
       // BOARD_CAPTURE_DIM=tool|model：截图前先切到指定维度，便于逐档核对。
       const dim = process.env.BOARD_CAPTURE_DIM;
@@ -319,6 +320,61 @@ function createMainWindow(initialHash = '') {
         await new Promise((resolve) => setTimeout(resolve, 700));
       }
 
+      /*
+       * BOARD_CAPTURE_ZOOM / BOARD_CAPTURE_FOCUS：让页面原生放大后再截。
+       *
+       * 窗口被屏幕夹在 1920×1040，deviceScaleFactor 在 Windows 上不生效，
+       * 直接放大位图只会糊。setZoomFactor 是浏览器原生缩放：
+       * CSS 布局按倍数重排，像素是真实渲染出来的，推近镜头才清晰。
+       */
+      const capZoom = Number(process.env.BOARD_CAPTURE_ZOOM) || 1;
+      if (capZoom !== 1) {
+        mainWindow.webContents.setZoomFactor(capZoom);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      const capFocus = process.env.BOARD_CAPTURE_FOCUS;
+      if (capFocus) {
+        const hit = await mainWindow.webContents.executeJavaScript(
+          `(() => {
+             const el = document.querySelector(${JSON.stringify(capFocus)});
+             if (!el) return false;
+             /*
+              * 滚「真正溢出的那个祖先」：实时视图由 .app 滚，用量视图由 #view-usage 滚。
+              * 只滚 .app 的话，用量页的焦点截图会全部停在页面顶部。
+              * 只改纵向，横向强制归零：scrollIntoView 会连带改横向偏移，
+              * 放大后左侧内容就被推出画面。
+              */
+             let sc = el.parentElement;
+             while (sc && sc !== document.body) {
+               const oy = getComputedStyle(sc).overflowY;
+               if ((oy === 'auto' || oy === 'scroll') && sc.scrollHeight > sc.clientHeight + 1) break;
+               sc = sc.parentElement;
+             }
+             if (!sc || sc === document.body) sc = document.querySelector('.app');
+             const r = el.getBoundingClientRect();
+             const s = sc.getBoundingClientRect();
+             /*
+              * 滚动容器自带粘性顶栏时（实时视图的 .app 就是），
+              * 元素要正好落在顶栏下面：留缝会露出上一段的尾巴，
+              * 顶栏又会把元素顶部切掉一半。没有粘性顶栏时留 8px 呼吸位。
+              */
+             let pad = 0;
+             for (const child of sc.children) {
+               const cs = getComputedStyle(child);
+               if (cs.position === 'sticky' && parseFloat(cs.top) === 0) {
+                 pad = Math.max(pad, child.getBoundingClientRect().bottom - s.top);
+               }
+             }
+             pad = Math.max(0, pad);
+             sc.scrollTop += (r.top - s.top) - pad - (pad > 0 ? 0 : 8);
+             sc.scrollLeft = 0;
+             return (sc.className || sc.id || 'scroller') + ' pad=' + Math.round(pad);
+           })()`,
+        );
+        console.log(`[desktop] 聚焦 ${capFocus} → ${hit}`);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+
       try {
         const image = await mainWindow.webContents.capturePage();
         fs.writeFileSync(capture, image.toPNG());
@@ -370,9 +426,12 @@ function createMainWindow(initialHash = '') {
 
 function createWidgetWindow() {
   const initial = widgetSpec();
+  // 与主窗口同一套截图自检参数；实际放大同样靠 BOARD_CAPTURE_ZOOM
+  const capScale = Number(process.env.BOARD_CAPTURE_SCALE) || 0;
   widgetWindow = new BrowserWindow({
     width: initial.width,
     height: initial.height,
+    deviceScaleFactor: capScale,
     show: false,
     frame: false,
     transparent: true,
@@ -427,6 +486,43 @@ function createWidgetWindow() {
     widgetWindow.webContents.once('did-finish-load', async () => {
       await new Promise((resolve) => setTimeout(resolve, 3200));
       try {
+        /*
+         * BOARD_CAPTURE_ZOOM：悬浮窗在宣传片里要放大展示。
+         * 窗口同步放大到同样倍数，CSS 视口不变，布局一模一样，
+         * 但像素是浏览器真实渲染出来的，不是位图插值。
+         */
+        const capZoom = Number(process.env.BOARD_CAPTURE_ZOOM) || 1;
+        if (capZoom !== 1) {
+          const spec = widgetSpec();
+          const b = widgetWindow.getBounds();
+          widgetWindow.setBounds(
+            {
+              x: b.x,
+              y: b.y,
+              width: Math.round(spec.width * capZoom),
+              height: Math.round(spec.height * capZoom),
+            },
+            false,
+          );
+          widgetWindow.webContents.setZoomFactor(capZoom);
+          /*
+           * 缩放与窗口尺寸是两条独立的异步路径：只等固定时间会偶发
+           * 「窗口已放大、页面还按 1x 排版」的错帧。轮询到视口与缩放都到位再截。
+           */
+          let ready = false;
+          for (let i = 0; i < 40 && !ready; i += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            const vp = await widgetWindow.webContents.executeJavaScript(
+              '({ w: innerWidth, h: innerHeight })',
+            );
+            ready =
+              widgetWindow.webContents.getZoomFactor() === capZoom &&
+              vp.w === Math.round(spec.width) &&
+              vp.h === Math.round(spec.height);
+          }
+          console.log(`[desktop] 悬浮窗放大 ${capZoom}x 就绪=${ready}`);
+          await new Promise((resolve) => setTimeout(resolve, 300));
+        }
         const image = await widgetWindow.webContents.capturePage();
         fs.writeFileSync(capture, image.toPNG());
         console.log(`[desktop] 悬浮窗截图已保存 ${capture}`);
@@ -990,6 +1086,23 @@ if (!singleInstance) {
   app.whenReady().then(async () => {
     // 先恢复上次的悬浮窗位置与状态，再建窗口
     loadWidgetState();
+
+    /*
+     * 命令行 / 环境变量覆盖持久化状态。
+     *
+     * 必须放在 loadWidgetState() 之后：之前写在模块顶层，
+     * 会被这里恢复出来的持久化状态整个覆盖掉，--widget-mode 一直形同虚设。
+     */
+    {
+      const modeArg = process.argv.find((arg) => arg.startsWith('--widget-mode='));
+      const wanted = modeArg ? modeArg.split('=')[1] : '';
+      if (WIDGET_MODES[wanted]) widgetMode = wanted;
+      const forceMode = process.env.BOARD_WIDGET_FORCE;
+      if (forceMode && WIDGET_MODES[forceMode]) widgetMode = forceMode;
+      // 宣传片截图要正常态：穿透态会把主体降噪到 40% 并叠一条锁定条
+      if (process.env.BOARD_WIDGET_CLICK_THROUGH === '0') widgetClickThrough = false;
+      if (process.env.BOARD_WIDGET_CLICK_THROUGH === '1') widgetClickThrough = true;
+    }
 
     await serverReady;
 
