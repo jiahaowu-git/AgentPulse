@@ -328,10 +328,12 @@ function createMainWindow(initialHash = '') {
        * CSS 布局按倍数重排，像素是真实渲染出来的，推近镜头才清晰。
        */
       const capZoom = Number(process.env.BOARD_CAPTURE_ZOOM) || 1;
-      if (capZoom !== 1) {
-        mainWindow.webContents.setZoomFactor(capZoom);
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
+      /*
+       * 无条件设置：zoomFactor 按 origin 持久化，上一次抓图的 1.5x 会残留到下一次，
+       * 不重置的话 1x 的整页截图会悄悄变成 1.5x。
+       */
+      mainWindow.webContents.setZoomFactor(capZoom);
+      await new Promise((resolve) => setTimeout(resolve, 500));
       const capFocus = process.env.BOARD_CAPTURE_FOCUS;
       if (capFocus) {
         const hit = await mainWindow.webContents.executeJavaScript(
@@ -376,6 +378,53 @@ function createMainWindow(initialHash = '') {
       }
 
       try {
+        /*
+         * BOARD_CAPTURE_METRICS：把关键元素的包围盒写进 JSON（图像像素坐标）。
+         * 宣传片里的高亮框/标注要精确套在真实控件上，不能 eyeball。
+         * 截图里 1 CSS px = devicePixelRatio 像素（缩放后即 zoomFactor）。
+         */
+        const metricsPath = process.env.BOARD_CAPTURE_METRICS;
+        if (metricsPath) {
+          const metrics = await mainWindow.webContents.executeJavaScript(
+            `(() => {
+               const dpr = window.devicePixelRatio || 1;
+               const sels = ${JSON.stringify([
+                 '.topbar', '.brand', '.brand-mark', '.brand-name', '.brand-tagline', '.view-switch', '.conn', '.clock',
+                 '.ribbon', '.ribbon-bar', '.ribbon-legend', '.ribbon-item',
+                 '#stats', '.stat', '.stat-value', '.stat-label', '.stat-spark',
+                 '#tool-strip', '.tool-grid', '.tool-card', '.tool-name',
+                 '.layout', '.panel-list', '.panel-detail', '.panel-head', '.panel-count',
+                 '.filters', '.chips', '.chip', '.activity-list', '.activity',
+                 '.activity-title', '.activity-status', '.activity-foot', '.panel-foot',
+                 '.sysbar', '.sys-item',
+                 '.usage-kpis', '.usage-grid', '.usage-card', '.usage-card-head', '.usage-card-head h3',
+                 '.usage-donut-box', '.usage-legend', '#usage-bars', '#usage-heatmap', '.hm-side',
+                 '.usage-table', '#usage-detail-table thead', '#usage-detail-body tr', '.usage-seg',
+                 '#usage-by-tool', '#usage-by-model', '#usage-by-session', '#usage-latency',
+                 '#usage-latency-dist', '#usage-context'
+               ])};
+               const out = [];
+               for (const sel of sels) {
+                 let i = 0;
+                 for (const el of document.querySelectorAll(sel)) {
+                   const r = el.getBoundingClientRect();
+                   const text = (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 48);
+                   out.push({
+                     sel, i,
+                     x: Math.round(r.left * dpr), y: Math.round(r.top * dpr),
+                     w: Math.round(r.width * dpr), h: Math.round(r.height * dpr),
+                     text,
+                   });
+                   i += 1;
+                 }
+               }
+               return { dpr, vw: innerWidth, vh: innerHeight, out };
+             })()`,
+          );
+          fs.writeFileSync(metricsPath, JSON.stringify(metrics));
+          console.log(`[desktop] 元素坐标已保存 ${metricsPath} (${metrics.out.length} 项)`);
+        }
+
         const image = await mainWindow.webContents.capturePage();
         fs.writeFileSync(capture, image.toPNG());
         console.log(`[desktop] 截图已保存 ${capture}`);

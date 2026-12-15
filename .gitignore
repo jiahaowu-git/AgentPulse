@@ -30,5 +30,11 @@ desktop.ini
 # 宣传片生成物（素材可由 promo/capture.ps1 重抓，成片不入库）
 promo/assets/
 promo/preview/
+promo/metrics/
 promo/*.mp4
+promo/beat-map.json
+promo/audio-frames.npz
+promo/deep-map.json
+promo/grid.json
+promo/beats.json
 __pycache__/
